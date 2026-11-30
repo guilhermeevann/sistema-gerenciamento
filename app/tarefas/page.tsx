@@ -6,12 +6,15 @@ import styles from './tarefas.module.css';
 import Modal from '@/components/Modal';
 import { showToast } from '@/components/Toast';
 import { confirmAction } from '@/components/ConfirmDialog';
+import Link from 'next/link';
+import { weekRangeLocal, weekdayOf } from '@/lib/date';
 
 const daysOfWeek = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const daysShort = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export default function Tarefas() {
   const [tasks, setTasks] = useState<any[]>([]);
+  const [milestones, setMilestones] = useState<{ id: string; title: string; date: string; done: boolean }[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -37,7 +40,21 @@ export default function Tarefas() {
     setLoading(false);
   };
 
-  useEffect(() => { fetchTasks(); }, []);
+  // Marcos com data exata que caem nesta semana viram o primeiro item do dia.
+  // Se a tabela ainda não existe, simplesmente não aparecem.
+  const fetchMilestones = async () => {
+    const { start, end } = weekRangeLocal();
+    const { data } = await supabase
+      .from('milestones')
+      .select('id,title,date,done')
+      .eq('approximate', false)
+      .gte('date', start)
+      .lte('date', end)
+      .order('date', { ascending: true });
+    setMilestones(data ?? []);
+  };
+
+  useEffect(() => { fetchTasks(); fetchMilestones(); }, []);
 
   const toggleDay = (idx: number) => {
     setSelectedDays(prev =>
@@ -247,7 +264,7 @@ export default function Tarefas() {
             <div className={styles.spinner}></div>
             <span className="text-secondary">Carregando...</span>
           </div>
-        ) : tasks.length === 0 ? (
+        ) : tasks.length === 0 && milestones.length === 0 ? (
           <div className={`${styles.emptyState} glass-panel`}>
             <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.3 }}>
               <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
@@ -274,7 +291,13 @@ export default function Tarefas() {
                   </div>
 
                   <div className={styles.taskList}>
-                    {dayTasks.length === 0 ? (
+                    {milestones.filter(m => weekdayOf(m.date) === dayIdx).map(m => (
+                      <Link key={m.id} href="/marcos" className={`${styles.milestoneCard} ${m.done ? styles.milestoneDone : ''}`}>
+                        <span className={styles.milestoneTag}>◆ Marco</span>
+                        <span className={styles.taskTitle}>{m.title}</span>
+                      </Link>
+                    ))}
+                    {dayTasks.length === 0 && !milestones.some(m => weekdayOf(m.date) === dayIdx) ? (
                       <div className={styles.emptyDay}>Livre</div>
                     ) : (
                       dayTasks.map((task, taskIdx) => {

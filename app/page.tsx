@@ -18,6 +18,7 @@ const CheckMark = () => (
 
 export default function Home() {
   // Foco Principal = objetivos do ano corrente no planejamento anual (a antiga página Metas foi incorporada).
+  const [todayMilestones, setTodayMilestones] = useState<{ id: string; title: string }[]>([]);
   const [goals, setGoals] = useState<YearGoal[]>([]);
   const [goalMeasures, setGoalMeasures] = useState<YearMeasure[]>([]);
   const [allGoals, setAllGoals] = useState<YearGoal[]>([]);
@@ -40,6 +41,12 @@ export default function Home() {
       .order('week_start', { ascending: false });
     if (error) showToast('Erro ao carregar palavras.', 'error');
     else setWeeklyWords(data ?? []);
+  };
+
+  // Marcos exatos de hoje: primeiro item da Rotina de Hoje.
+  const fetchTodayMilestones = async () => {
+    const { data } = await supabase.from('milestones').select('id,title').eq('approximate', false).eq('date', todayLocal());
+    setTodayMilestones(data ?? []);
   };
 
   const fetchDashboardData = async () => {
@@ -92,7 +99,7 @@ export default function Home() {
     setLoading(false);
   };
 
-  useEffect(() => { fetchDashboardData(); }, []);
+  useEffect(() => { fetchDashboardData(); fetchTodayMilestones(); }, []);
 
   const openNewWordModal = () => {
     setEditingWordId(null);
@@ -267,7 +274,13 @@ export default function Home() {
             </div>
 
             <div className={styles.checklist}>
-              {routineTasks.length === 0 ? (
+              {todayMilestones.map(m => (
+                <Link key={m.id} href="/marcos" className={styles.milestoneRow}>
+                  <span className={styles.milestoneTag}>◆ Marco</span>
+                  <span className={styles.checkText}>{m.title}</span>
+                </Link>
+              ))}
+              {routineTasks.length === 0 && todayMilestones.length === 0 ? (
                 <p className="text-muted" style={{ fontSize: '0.9rem' }}>
                   Nada programado para hoje. <Link href="/tarefas" className={styles.sectionLink}>Adicionar tarefa</Link>
                 </p>

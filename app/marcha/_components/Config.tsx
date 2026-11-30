@@ -11,8 +11,8 @@ import styles from '../marcha.module.css';
 const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
 const str = (n: number | null | undefined) => (n == null ? '' : String(n));
 
-interface ActForm { title: string; area: string; days: number[]; window_text: string; unit: string; per: 'dia' | 'semana'; floor_v: string; ceil_v: string; floor_trip: string; ceil_trip: string; active: boolean }
-const emptyAct: ActForm = { title: '', area: 'empresa', days: [1, 2, 3, 4, 5], window_text: '', unit: '', per: 'dia', floor_v: '', ceil_v: '', floor_trip: '', ceil_trip: '', active: true };
+interface ActForm { title: string; area: string; days: number[]; time: string; window_text: string; unit: string; per: 'dia' | 'semana'; floor_v: string; ceil_v: string; floor_trip: string; ceil_trip: string; active: boolean }
+const emptyAct: ActForm = { title: '', area: 'empresa', days: [1, 2, 3, 4, 5], time: '', window_text: '', unit: '', per: 'dia', floor_v: '', ceil_v: '', floor_trip: '', ceil_trip: '', active: true };
 
 interface PhaseForm { name: string; start_date: string; end_date: string; mode: 'normal' | 'viagem'; notes: string }
 const emptyPhase: PhaseForm = { name: '', start_date: '', end_date: '', mode: 'normal', notes: '' };
@@ -28,10 +28,12 @@ export default function Config({ activities, phases, reload }: { activities: Act
 
   const openAct = (a?: Activity) => {
     setEditAct(a?.id ?? null);
-    setAf(a ? { title: a.title, area: a.area, days: a.days, window_text: a.window_text ?? '', unit: a.unit ?? '', per: a.per,
+    setAf(a ? { title: a.title, area: a.area, days: a.days, time: a.time ?? '', window_text: a.window_text ?? '', unit: a.unit ?? '', per: a.per,
       floor_v: str(a.floor_v), ceil_v: str(a.ceil_v), floor_trip: str(a.floor_trip), ceil_trip: str(a.ceil_trip), active: a.active } : emptyAct);
     setActModal(true);
   };
+
+  const a_hadTime = () => !!activities.find(x => x.id === editAct)?.time;
 
   const saveAct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,7 +44,7 @@ export default function Config({ activities, phases, reload }: { activities: Act
     if (floor_v != null && ceil_v != null && floor_v > ceil_v) { showToast('O piso não pode passar do teto.', 'error'); return; }
     if (floor_trip != null && ceil_trip != null && floor_trip > ceil_trip) { showToast('Na viagem, o piso não pode passar do teto.', 'error'); return; }
     setSaving(true);
-    const payload = { title: af.title.trim(), area: af.area, days: [...af.days].sort(), window_text: af.window_text.trim() || null,
+    const payload = { title: af.title.trim(), area: af.area, days: [...af.days].sort(), ...(af.time || a_hadTime() ? { time: af.time || null } : {}), window_text: af.window_text.trim() || null,
       unit: af.unit.trim() || null, per: af.per, floor_v, ceil_v, floor_trip, ceil_trip, active: af.active };
     const { error } = editAct
       ? await supabase.from('march_activities').update(payload).eq('id', editAct)
@@ -136,6 +138,7 @@ export default function Config({ activities, phases, reload }: { activities: Act
                     <span className={styles.rowTitle}>{a.title}{!a.active && <span className="badge" style={{ marginLeft: 8 }}>desativada</span>}</span>
                     <span className={styles.rowMeta}>
                       {a.days.length === 7 ? 'todo dia' : a.days.map(d => dayShort[d]).join(', ')}
+                      {a.time ? ` · ${a.time}` : ''}
                       {a.window_text ? ` · ${a.window_text}` : ''}
                       {a.floor_v != null || a.ceil_v != null ? ` · piso ${a.floor_v ?? '—'} · teto ${a.ceil_v ?? '—'}${a.unit ? ` ${a.unit}` : ''}${a.per === 'semana' ? ' por semana' : ''}` : ' · sem número'}
                       {a.floor_trip != null || a.ceil_trip != null ? ` · viagem: piso ${a.floor_trip ?? '—'} · teto ${a.ceil_trip ?? '—'}` : ''}
@@ -161,7 +164,9 @@ export default function Config({ activities, phases, reload }: { activities: Act
               <select value={af.area} onChange={e => setAf({ ...af, area: e.target.value })}>
                 {AREAS.map(a => <option key={a.value} value={a.value}>{a.label}</option>)}
               </select></label>
-            <label className={styles.field}><span>Janela (opcional)</span>
+            <label className={styles.field}><span>Horário (opcional)</span>
+              <input type="time" value={af.time} onChange={e => setAf({ ...af, time: e.target.value })} /></label>
+            <label className={styles.field}><span>Janela (texto opcional)</span>
               <input value={af.window_text} onChange={e => setAf({ ...af, window_text: e.target.value })} placeholder="Ex.: 8h30 às 12h30" /></label>
           </div>
           <div className={styles.field}><span>Dias</span>

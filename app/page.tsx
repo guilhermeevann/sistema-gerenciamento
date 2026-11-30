@@ -8,6 +8,7 @@ import styles from './page.module.css';
 import Modal from '@/components/Modal';
 import { showToast } from '@/components/Toast';
 import { confirmAction } from '@/components/ConfirmDialog';
+import { Activity, Avulsa, Log, MarcoDia, areaOf as rotinaArea, dayItems } from '@/lib/marcha';
 import { YearGoal, YearMeasure, areaOf, goalProgress } from './ano/types';
 
 const CheckMark = () => (
@@ -18,12 +19,14 @@ const CheckMark = () => (
 
 export default function Home() {
   // Foco Principal = objetivos do ano corrente no planejamento anual (a antiga página Metas foi incorporada).
-  const [todayMilestones, setTodayMilestones] = useState<{ id: string; title: string }[]>([]);
+  const [todayMilestones, setTodayMilestones] = useState<MarcoDia[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [todayLogs, setTodayLogs] = useState<Log[]>([]);
   const [goals, setGoals] = useState<YearGoal[]>([]);
   const [goalMeasures, setGoalMeasures] = useState<YearMeasure[]>([]);
   const [allGoals, setAllGoals] = useState<YearGoal[]>([]);
   const [weeklyWords, setWeeklyWords] = useState<any[]>([]);
-  const [routineTasks, setRoutineTasks] = useState<any[]>([]);
+  const [tasksAll, setTasksAll] = useState<Avulsa[]>([]);
   const [loading, setLoading] = useState(true);
   const [nextMilestone, setNextMilestone] = useState<{ title: string; date: string } | null>(null);
 
@@ -45,7 +48,7 @@ export default function Home() {
 
   // Marcos exatos de hoje: primeiro item da Rotina de Hoje.
   const fetchTodayMilestones = async () => {
-    const { data } = await supabase.from('milestones').select('id,title').eq('approximate', false).eq('date', todayLocal());
+    const { data } = await supabase.from('milestones').select('id,title,date,done').eq('approximate', false).eq('date', todayLocal());
     setTodayMilestones(data ?? []);
   };
 
@@ -89,12 +92,14 @@ export default function Home() {
       setGoalMeasures([]);
     }
 
-    const todayIndex = new Date().getDay();
-    setRoutineTasks((tasksRes.data ?? []).filter(t =>
-      t.type === 'recurring' ||
-      (t.type === 'extra' && t.day_of_week === todayIndex) ||
-      (t.type === 'weekly' && Array.isArray(t.days_of_week) && t.days_of_week.includes(todayIndex))
-    ));
+    setTasksAll((tasksRes.data ?? []) as Avulsa[]);
+    // Rotina (Marcha): se as tabelas ainda não existem, a lista mostra só as avulsas.
+    const [actRes, logRes] = await Promise.all([
+      supabase.from('march_activities').select('*').order('sort_order', { ascending: true }),
+      supabase.from('march_logs').select('*').eq('date', todayLocal()),
+    ]);
+    setActivities(actRes.error ? [] : (actRes.data ?? []) as Activity[]);
+    setTodayLogs(logRes.error ? [] : (logRes.data ?? []) as Log[]);
 
     setLoading(false);
   };
@@ -156,7 +161,7 @@ export default function Home() {
     const newStatus = !isCompletedToday;
     const newDate = newStatus ? todayStr : null;
 
-    setRoutineTasks(prev => prev.map(t =>
+    setTasksAll(prev => prev.map(t =>
       t.id === task.id ? { ...t, is_completed: newStatus, date: newDate } : t
     ));
 
@@ -166,7 +171,7 @@ export default function Home() {
       .eq('id', task.id);
 
     if (error) {
-      setRoutineTasks(prev => prev.map(t => t.id === task.id ? task : t));
+      setTasksAll(prev => prev.map(t => t.id === task.id ? task : t));
       showToast('Não foi possível salvar. Tente de novo.', 'error');
     }
   };
@@ -174,12 +179,26 @@ export default function Home() {
   // priority = 1 marca a tarefa como destaque do dia; 2 é o normal.
   const togglePriority = async (task: any) => {
     const priority = task.priority === 1 ? 2 : 1;
-    setRoutineTasks(prev => prev.map(t => t.id === task.id ? { ...t, priority } : t));
+    setTasksAll(prev => prev.map(t => t.id === task.id ? { ...t, priority } : t));
     const { error } = await supabase.from('tasks').update({ priority }).eq('id', task.id);
     if (error) {
-      setRoutineTasks(prev => prev.map(t => t.id === task.id ? task : t));
+      setTasksAll(prev => prev.map(t => t.id === task.id ? task : t));
       showToast('Não foi possível salvar. Tente de novo.', 'error');
     }
+  };
+
+  const toggleRotina = async (a: Activity) => {
+    const day = todayLocal();
+    const cur = todayLogs.find(l => l.activity_id === a.id);
+    const floor_met = !cur?.floor_met;
+    const payload = { amount: null, minutes: null, note: null, ...cur, activity_id: a.id, date: day, floor_met } as Partial<Log>;
+    delete payload.id;
+    setTodayLogs(prev => cur ? prev.map(l => l.activity_id === a.id ? { ...l, floor_met } : l) : [...prev, { ...(payload as Log), id: 'tmp' + a.id }]);
+    const { data, error } = await supabase.from('march_logs').upsert(payload, { onConflict: 'activity_id,date' }).select().single();
+    if (error) {
+      setTodayLogs(prev => cur ? prev.map(l => l.activity_id === a.id ? cur : l) : prev.filter(l => l.activity_id !== a.id));
+      showToast('Não foi possível salvar. Tente de novo.', 'error');
+    } else setTodayLogs(prev => prev.map(l => l.activity_id === a.id ? (data as Log) : l));
   };
 
   const toggleGoal = async (goal: YearGoal) => {
@@ -199,8 +218,12 @@ export default function Home() {
   }
 
   const todayStr = todayLocal();
-  const doneCount = routineTasks.filter(t => t.is_completed && t.date === todayStr).length;
-  const progress = routineTasks.length ? Math.round((doneCount / routineTasks.length) * 100) : 0;
+  const dayList = dayItems(todayStr, activities, tasksAll, todayMilestones);
+  const checkable = dayList.filter(i => i.kind !== 'marco');
+  const isDone = (i: (typeof dayList)[number]) =>
+    i.kind === 'rotina' ? !!todayLogs.find(l => l.activity_id === i.a.id)?.floor_met : i.kind === 'avulsa' ? i.t.is_completed && i.t.date === todayStr : false;
+  const doneCount = checkable.filter(isDone).length;
+  const progress = checkable.length ? Math.round((doneCount / checkable.length) * 100) : 0;
   const todayLabel = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 
   return (
@@ -270,60 +293,64 @@ export default function Home() {
               <div>
                 <h2 className="h3">Rotina de Hoje</h2>
               </div>
-              <Link href="/tarefas" className={styles.sectionLink}>Gerenciar →</Link>
+              <Link href="/marcha" className={styles.sectionLink}>Abrir rotina →</Link>
             </div>
 
             <div className={styles.checklist}>
-              {todayMilestones.map(m => (
-                <Link key={m.id} href="/marcos" className={styles.milestoneRow}>
-                  <span className={styles.milestoneTag}>◆ Marco</span>
-                  <span className={styles.checkText}>{m.title}</span>
-                </Link>
-              ))}
-              {routineTasks.length === 0 && todayMilestones.length === 0 ? (
+              {dayList.length === 0 ? (
                 <p className="text-muted" style={{ fontSize: '0.9rem' }}>
-                  Nada programado para hoje. <Link href="/tarefas" className={styles.sectionLink}>Adicionar tarefa</Link>
+                  Nada programado para hoje. <Link href="/marcha" className={styles.sectionLink}>Adicionar tarefa</Link>
                 </p>
               ) : (
-                // Destacadas ficam na posição delas: o destaque mostra a importância, não muda a ordem.
-                routineTasks.map(task => {
-                  const isCompletedToday = task.is_completed && task.date === todayStr;
-                  const starred = task.priority === 1;
+                dayList.map(item => {
+                  if (item.kind === 'marco') {
+                    return (
+                      <Link key={item.key} href="/marcos" className={styles.milestoneRow}>
+                        <span className={styles.milestoneTag}>◆ Marco</span>
+                        <span className={styles.checkText}>{item.marco.title}</span>
+                      </Link>
+                    );
+                  }
+                  const done = isDone(item);
+                  const title = item.kind === 'rotina' ? item.a.title : item.t.title;
+                  const starred = item.kind === 'avulsa' && item.t.priority === 1;
                   return (
-                    <div key={task.id} className={`${styles.checkRow} ${starred ? styles.starredRow : ''}`}>
+                    <div key={item.key} className={`${styles.checkRow} ${starred ? styles.starredRow : ''}`}>
                       <button
                         type="button"
                         role="checkbox"
-                        aria-checked={isCompletedToday}
-                        className={`${styles.checkItem} ${isCompletedToday ? styles.completed : ''}`}
-                        onClick={() => toggleTaskCompletion(task)}
+                        aria-checked={done}
+                        className={`${styles.checkItem} ${done ? styles.completed : ''}`}
+                        onClick={() => (item.kind === 'rotina' ? toggleRotina(item.a) : toggleTaskCompletion(item.t))}
                       >
-                        <span className={styles.checkbox}>{isCompletedToday && <CheckMark />}</span>
+                        <span className={styles.checkbox} style={item.kind === 'rotina' ? { borderColor: rotinaArea(item.a.area).color } : undefined}>{done && <CheckMark />}</span>
                         <span className={styles.checkText}>
-                          {task.time && <span className={styles.checkTime}>{task.time}</span>}
-                          {task.title}
+                          {item.time && <span className={styles.checkTime}>{item.time}</span>}
+                          {title}
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        className={`${styles.starBtn} ${starred ? styles.starOn : ''}`}
-                        onClick={() => togglePriority(task)}
-                        aria-pressed={starred}
-                        aria-label={starred ? `Tirar destaque de ${task.title}` : `Destacar ${task.title} como prioridade`}
-                        title={starred ? 'Tirar destaque' : 'Destacar como prioridade'}
-                      >
-                        {starred ? '★' : '☆'}
-                      </button>
+                      {item.kind === 'avulsa' && (
+                        <button
+                          type="button"
+                          className={`${styles.starBtn} ${starred ? styles.starOn : ''}`}
+                          onClick={() => togglePriority(item.t)}
+                          aria-pressed={starred}
+                          aria-label={starred ? `Tirar destaque de ${title}` : `Destacar ${title} como prioridade`}
+                          title={starred ? 'Tirar destaque' : 'Destacar como prioridade'}
+                        >
+                          {starred ? '★' : '☆'}
+                        </button>
+                      )}
                     </div>
                   );
                 })
               )}
             </div>
 
-            {routineTasks.length > 0 && (
+            {checkable.length > 0 && (
               <div className={styles.progressContainer}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                  <span>{doneCount} de {routineTasks.length} feitas</span>
+                  <span>{doneCount} de {checkable.length} feitas</span>
                   <span>{progress}%{progress === 100 ? ' 🎉' : ''}</span>
                 </div>
                 <div className={styles.progressBar}>

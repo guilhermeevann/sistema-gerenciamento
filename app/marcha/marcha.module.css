@@ -74,3 +74,26 @@
   .formRow { grid-template-columns: 1fr; }
   .rowExtra, .warn { padding-left: 0; }
 }
+
+.time { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 9999px; font-family: var(--font-mono); font-size: 0.72rem; font-weight: 500; color: var(--accent-text); background: var(--accent-soft); }
+.dayList { padding: 8px 16px; }
+.dayList .row { padding-left: 10px; }
+.rowStar { background: color-mix(in srgb, var(--c-amber) 8%, transparent); }
+.iconBtn { width: 32px; height: 32px; border-radius: 8px; font-size: 1.1rem; color: var(--text-muted); }
+.iconBtn:hover { color: var(--text-primary); }
+.starOn { color: var(--c-amber); }
+.marcoRow { border-top: 0; padding: 4px 0 8px; list-style: none; }
+.marcoLink { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; text-decoration: none; color: var(--text-primary); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.marcoTag { font-family: var(--font-mono); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-text); }
+
+.board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+.dayCol { padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dayColToday { box-shadow: 0 0 0 2px var(--accent); }
+.dayColHead { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; font-size: 0.85rem; }
+.plusBtn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-color); color: var(--text-secondary); }
+.plusBtn:hover { color: var(--text-primary); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.colList { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.colItem { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px; font-size: 0.8rem; line-height: 1.3; }
+
+@media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .board { grid-template-columns: 1fr; } }

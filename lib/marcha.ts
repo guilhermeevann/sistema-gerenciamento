@@ -14,7 +14,7 @@ export interface Phase { id: string; name: string; start_date: string; end_date:
 export interface Activity {
   id: string; area: Area; title: string; days: number[]; window_text: string | null; unit: string | null;
   per: 'dia' | 'semana'; floor_v: number | null; ceil_v: number | null; floor_trip: number | null; ceil_trip: number | null;
-  sort_order: number; active: boolean;
+  sort_order: number; active: boolean; time: string | null;
 }
 export interface Log { id: string; activity_id: string; date: string; floor_met: boolean; amount: number | null; minutes: number | null; note: string | null }
 
@@ -49,3 +49,34 @@ export const limitText = (a: Activity, phase: Phase | null) => {
 };
 
 export const scheduledOn = (a: Activity, date: string) => a.active && a.days.includes(weekdayOf(date));
+
+// ---- Lista única do dia: marcos, rotina e avulsas juntos ----
+export interface Avulsa {
+  id: string; title: string; type: string; day_of_week: number | null; days_of_week: number[] | null;
+  is_completed: boolean; date: string | null; priority: number | null; time: string | null; sort_order: number | null;
+}
+export interface MarcoDia { id: string; title: string; date: string; done: boolean }
+
+export type DayItem =
+  | { key: string; kind: 'marco'; time: null; marco: MarcoDia }
+  | { key: string; kind: 'rotina'; time: string | null; a: Activity }
+  | { key: string; kind: 'avulsa'; time: string | null; t: Avulsa };
+
+export const avulsaOn = (t: Avulsa, date: string) => {
+  const wd = weekdayOf(date);
+  if (t.type === 'recurring') return true;
+  if (t.type === 'weekly') return Array.isArray(t.days_of_week) && t.days_of_week.includes(wd);
+  return t.day_of_week === wd;
+};
+
+// Ordem: marcos primeiro, depois quem tem horário (do mais cedo ao mais tarde), depois os sem horário.
+export const dayItems = (date: string, activities: Activity[], tasks: Avulsa[], marcos: MarcoDia[]): DayItem[] => {
+  const items: DayItem[] = [
+    ...marcos.filter(m => m.date === date).map(m => ({ key: 'm' + m.id, kind: 'marco' as const, time: null, marco: m })),
+    ...activities.filter(a => scheduledOn(a, date)).map(a => ({ key: 'a' + a.id, kind: 'rotina' as const, time: a.time, a })),
+    ...tasks.filter(t => avulsaOn(t, date)).map(t => ({ key: 't' + t.id, kind: 'avulsa' as const, time: t.time, t })),
+  ];
+  const rank = (i: DayItem) => (i.kind === 'marco' ? 0 : i.time ? 1 : 2);
+  const order = (i: DayItem) => (i.kind === 'rotina' ? i.a.sort_order : (i.kind === 'avulsa' ? 1000 + (i.t.sort_order ?? 0) : 0));
+  return items.sort((x, y) => rank(x) - rank(y) || (rank(x) === 1 ? (x.time! < y.time! ? -1 : x.time! > y.time! ? 1 : 0) : 0) || order(x) - order(y));
+};

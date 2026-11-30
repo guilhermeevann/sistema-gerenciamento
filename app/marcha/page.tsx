@@ -4,27 +4,35 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { todayLocal } from '@/lib/date';
 import { showToast } from '@/components/Toast';
-import { Activity, Log, Phase, addDays, phaseFor, weekDates, weekStartOf } from '@/lib/marcha';
+import { confirmAction } from '@/components/ConfirmDialog';
+import { Activity, Avulsa, Log, MarcoDia, Phase, addDays, phaseFor, weekDates, weekStartOf } from '@/lib/marcha';
 import styles from './marcha.module.css';
 import Hoje from './_components/Hoje';
 import Semana from './_components/Semana';
+import Revisao from './_components/Revisao';
 import Config from './_components/Config';
+import AvulsaModal from './_components/AvulsaModal';
 
-type Tab = 'hoje' | 'semana' | 'config';
+type Tab = 'hoje' | 'semana' | 'revisao' | 'config';
 const tabs: { value: Tab; label: string }[] = [
   { value: 'hoje', label: 'Hoje' },
-  { value: 'semana', label: 'Revisão da semana' },
-  { value: 'config', label: 'Atividades e fases' },
+  { value: 'semana', label: 'Semana' },
+  { value: 'revisao', label: 'Revisão' },
+  { value: 'config', label: 'Configurar' },
 ];
 
-export default function Marcha() {
+export default function Rotina() {
   const [tab, setTab] = useState<Tab>('hoje');
   const [activities, setActivities] = useState<Activity[]>([]);
   const [phases, setPhases] = useState<Phase[]>([]);
   const [logs, setLogs] = useState<Log[]>([]);
+  const [tasks, setTasks] = useState<Avulsa[]>([]);
+  const [marcos, setMarcos] = useState<MarcoDia[]>([]);
   const [loading, setLoading] = useState(true);
   const [missingTable, setMissingTable] = useState(false);
+  const [needsTimeSql, setNeedsTimeSql] = useState(false);
   const [date, setDate] = useState(todayLocal());
+  const [modal, setModal] = useState<{ task: Avulsa | null; day: number | null } | null>(null);
 
   const weekStart = weekStartOf(date);
   const reqRef = useRef(0);
@@ -37,25 +45,39 @@ export default function Marcha() {
     const err = a.error ?? p.error;
     if (err) {
       if (err.code === 'PGRST205' || err.code === '42P01') setMissingTable(true);
-      else showToast('Erro ao carregar a Marcha.', 'error');
+      else showToast('Erro ao carregar a Rotina.', 'error');
     } else {
-      setActivities((a.data ?? []) as Activity[]);
+      const acts = (a.data ?? []) as Activity[];
+      setActivities(acts);
+      setNeedsTimeSql(acts.length > 0 && !('time' in acts[0]));
       setPhases((p.data ?? []) as Phase[]);
     }
     setLoading(false);
   }, []);
 
-  const loadLogs = useCallback(async (start: string) => {
-    const id = ++reqRef.current;
-    const { data, error } = await supabase.from('march_logs').select('*').gte('date', start).lte('date', addDays(start, 6));
-    if (id !== reqRef.current) return; // resposta de uma semana que já saiu da tela
-    if (!error) setLogs((data ?? []) as Log[]);
+  const loadTasks = useCallback(async () => {
+    const { data, error } = await supabase.from('tasks').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: true });
+    if (error) showToast('Erro ao carregar as tarefas avulsas.', 'error');
+    else setTasks((data ?? []) as Avulsa[]);
   }, []);
 
-  useEffect(() => { loadBase(); }, [loadBase]);
-  useEffect(() => { if (!missingTable) loadLogs(weekStart); }, [weekStart, missingTable, loadLogs]);
+  const loadWeek = useCallback(async (start: string) => {
+    const id = ++reqRef.current;
+    const end = addDays(start, 6);
+    const [l, m] = await Promise.all([
+      supabase.from('march_logs').select('*').gte('date', start).lte('date', end),
+      // Marcos com data exata da semana; se a tabela não existe, só não aparecem.
+      supabase.from('milestones').select('id,title,date,done').eq('approximate', false).gte('date', start).lte('date', end),
+    ]);
+    if (id !== reqRef.current) return; // resposta de uma semana que já saiu da tela
+    if (!l.error) setLogs((l.data ?? []) as Log[]);
+    setMarcos((m.data ?? []) as MarcoDia[]);
+  }, []);
 
-  // Grava (ou atualiza) a marca de uma atividade num dia.
+  useEffect(() => { loadBase(); loadTasks(); }, [loadBase, loadTasks]);
+  useEffect(() => { if (!missingTable) loadWeek(weekStart); }, [weekStart, missingTable, loadWeek]);
+
+  // Marca (ou atualiza) uma atividade da rotina num dia.
   const saveLog = async (activityId: string, day: string, patch: Partial<Log>) => {
     const current = logs.find(l => l.activity_id === activityId && l.date === day);
     const next = { floor_met: false, amount: null, minutes: null, note: null, ...current, ...patch, activity_id: activityId, date: day };
@@ -64,18 +86,66 @@ export default function Marcha() {
     const { data, error } = await supabase.from('march_logs').upsert(payload, { onConflict: 'activity_id,date' }).select().single();
     if (error) {
       showToast('Não foi possível salvar. Tente de novo.', 'error');
-      loadLogs(weekStart);
+      loadWeek(weekStart);
       return;
     }
     setLogs(prev => prev.map(l => l.activity_id === activityId && l.date === day ? (data as Log) : l));
   };
 
-  if (loading) return <div className="page-loading">Carregando a Marcha...</div>;
+  // ---- avulsas ----
+  const toggleTask = async (t: Avulsa, day: string) => {
+    const doneToday = t.is_completed && t.date === day;
+    const patch = { is_completed: !doneToday, date: doneToday ? null : day };
+    setTasks(prev => prev.map(x => x.id === t.id ? { ...x, ...patch } : x));
+    const { error } = await supabase.from('tasks').update(patch).eq('id', t.id);
+    if (error) { setTasks(prev => prev.map(x => x.id === t.id ? t : x)); showToast('Não foi possível salvar. Tente de novo.', 'error'); }
+  };
+
+  const toggleStar = async (t: Avulsa) => {
+    const priority = t.priority === 1 ? 2 : 1;
+    setTasks(prev => prev.map(x => x.id === t.id ? { ...x, priority } : x));
+    const { error } = await supabase.from('tasks').update({ priority }).eq('id', t.id);
+    if (error) { setTasks(prev => prev.map(x => x.id === t.id ? t : x)); showToast('Não foi possível salvar. Tente de novo.', 'error'); }
+  };
+
+  const saveTask = async (form: { title: string; day: number; time: string }, editing: Avulsa | null) => {
+    const data: Record<string, unknown> = { title: form.title.trim(), type: 'extra', day_of_week: form.day, days_of_week: null };
+    // Só envia o horário quando há o que gravar, para não travar antes do SQL.
+    if (form.time || editing?.time) data.time = form.time || null;
+    if (!editing) data.sort_order = Math.max(0, ...tasks.map(t => t.sort_order ?? 0)) + 1;
+    const { error } = editing
+      ? await supabase.from('tasks').update(data).eq('id', editing.id)
+      : await supabase.from('tasks').insert([data]);
+    if (error) { showToast(editing ? 'Erro ao atualizar a tarefa.' : 'Erro ao criar a tarefa.', 'error'); return false; }
+    showToast(editing ? 'Tarefa atualizada!' : 'Tarefa adicionada!');
+    loadTasks();
+    return true;
+  };
+
+  const deleteTask = async (t: Avulsa) => {
+    const ok = await confirmAction({ title: 'Apagar tarefa?', message: `"${t.title}" será removida.`, confirmLabel: 'Apagar', danger: true });
+    if (!ok) return;
+    const { error } = await supabase.from('tasks').delete().eq('id', t.id);
+    if (error) showToast('Erro ao apagar.', 'error'); else showToast('Tarefa removida.', 'info');
+    loadTasks();
+  };
+
+  const clearAvulsas = async () => {
+    const n = tasks.filter(t => t.type === 'extra').length;
+    if (!n) { showToast('Nenhuma tarefa avulsa para remover.', 'info'); return; }
+    const ok = await confirmAction({ title: 'Zerar as avulsas?', message: `Remove ${n} tarefa(s) avulsa(s). A rotina continua. Isso também acontece sozinho todo domingo às 00h.`, confirmLabel: 'Zerar', danger: true });
+    if (!ok) return;
+    const { error } = await supabase.from('tasks').delete().eq('type', 'extra');
+    if (error) showToast('Erro ao zerar.', 'error'); else showToast(`${n} tarefa(s) avulsa(s) removida(s).`, 'info');
+    loadTasks();
+  };
+
+  if (loading) return <div className="page-loading">Carregando a Rotina...</div>;
 
   if (missingTable) {
     return (
       <div className={styles.container}>
-        <h1 className="h2">Marcha das 20 Milhas</h1>
+        <h1 className="h2">Rotina</h1>
         <div className={`${styles.setupBox} glass-panel`}>
           <strong>Falta criar as tabelas no Supabase.</strong>
           <p>Abra o SQL Editor, cole o conteúdo de <code>supabase/marcha.sql</code> e rode uma vez. Depois recarregue esta página.</p>
@@ -85,17 +155,18 @@ export default function Marcha() {
   }
 
   const phase = phaseFor(phases, date);
+  const openTask = (task: Avulsa | null, day: number | null = null) => setModal({ task, day });
 
   return (
     <div className={styles.container}>
       <header className={styles.header}>
         <div>
-          <h1 className="h2">Marcha das 20 Milhas</h1>
+          <h1 className="h2">Rotina</h1>
           <p className={styles.phaseLine}>
             {phase ? <>Fase: <strong>{phase.name}</strong>{phase.mode === 'viagem' ? ' · pisos da viagem' : ''}</> : 'Fora das fases cadastradas'}
           </p>
         </div>
-        <div className={styles.segment} role="tablist" aria-label="Seções da Marcha">
+        <div className={styles.segment} role="tablist" aria-label="Seções da Rotina">
           {tabs.map(t => (
             <button key={t.value} role="tab" aria-selected={tab === t.value}
               className={`${styles.segBtn} ${tab === t.value ? styles.segActive : ''}`} onClick={() => setTab(t.value)}>
@@ -105,16 +176,31 @@ export default function Marcha() {
         </div>
       </header>
 
+      {needsTimeSql && (
+        <div className={`${styles.setupBox} glass-panel`}>
+          <strong>Falta um passo no Supabase.</strong>
+          <p>Rode <code>supabase/rotina_unica.sql</code> no SQL Editor para ativar os horários e juntar a "Quarta da virada" à rotina.</p>
+        </div>
+      )}
+
       {tab === 'hoje' && (
-        <Hoje activities={activities} logs={logs} phases={phases} date={date} setDate={setDate} saveLog={saveLog} />
+        <Hoje activities={activities} logs={logs} phases={phases} tasks={tasks} marcos={marcos} date={date} setDate={setDate}
+          saveLog={saveLog} toggleTask={toggleTask} toggleStar={toggleStar} openTask={openTask} deleteTask={deleteTask} />
       )}
       {tab === 'semana' && (
-        <Semana activities={activities} logs={logs} phases={phases} weekStart={weekStart} dates={weekDates(weekStart)}
+        <Semana activities={activities} tasks={tasks} marcos={marcos} weekStart={weekStart} dates={weekDates(weekStart)}
+          goWeek={n => setDate(addDays(weekStart, n * 7))} openTask={openTask} clearAvulsas={clearAvulsas}
+          goDay={d => { setDate(d); setTab('hoje'); }} />
+      )}
+      {tab === 'revisao' && (
+        <Revisao activities={activities} logs={logs} phases={phases} weekStart={weekStart} dates={weekDates(weekStart)}
           goWeek={n => setDate(addDays(weekStart, n * 7))} />
       )}
       {tab === 'config' && (
         <Config activities={activities} phases={phases} reload={loadBase} />
       )}
+
+      <AvulsaModal state={modal} onClose={() => setModal(null)} onSave={saveTask} defaultDay={new Date(date + 'T12:00:00').getDay()} />
     </div>
   );
 }

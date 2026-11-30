@@ -20,6 +20,8 @@ export default function Tarefas() {
   const [type, setType] = useState('recurring');
   const [dayOfWeek, setDayOfWeek] = useState<number | ''>('');
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
+  const [time, setTime] = useState('');
+  const [hadTime, setHadTime] = useState(false);
   const [isEditing, setIsEditing] = useState<string | null>(null);
 
   const todayIndex = new Date().getDay();
@@ -59,6 +61,9 @@ export default function Tarefas() {
       days_of_week: type === 'weekly' ? [...selectedDays].sort((a, b) => a - b) : null,
     };
 
+    // Só envia o horário quando há o que gravar: assim o app segue salvando mesmo antes do SQL.
+    if (time || hadTime) taskData.time = time || null;
+
     if (!isEditing) {
       // New task gets sort_order = max + 1
       const maxOrder = tasks.length > 0 ? Math.max(...tasks.map(t => t.sort_order ?? 0)) : 0;
@@ -71,6 +76,7 @@ export default function Tarefas() {
 
     setSaving(false);
     // Em caso de erro o modal fica aberto, para não perder o que foi digitado.
+    if (error?.code === 'PGRST204' || error?.message?.includes('time')) { showToast('Falta rodar supabase/tarefas_horario.sql no Supabase.', 'error'); return; }
     if (error) { showToast(isEditing ? 'Erro ao atualizar tarefa.' : 'Erro ao criar tarefa.', 'error'); return; }
     showToast(isEditing ? 'Tarefa atualizada!' : 'Tarefa adicionada!');
     resetForm();
@@ -130,6 +136,8 @@ export default function Tarefas() {
     setType(task.type);
     setDayOfWeek(task.day_of_week !== null ? task.day_of_week : '');
     setSelectedDays(task.days_of_week || []);
+    setTime(task.time || '');
+    setHadTime(!!task.time);
     setIsEditing(task.id);
     setIsModalOpen(true);
   };
@@ -188,6 +196,8 @@ export default function Tarefas() {
     setType('recurring');
     setDayOfWeek('');
     setSelectedDays([]);
+    setTime('');
+    setHadTime(false);
     setIsEditing(null);
     setIsModalOpen(false);
   };
@@ -326,7 +336,10 @@ export default function Tarefas() {
                               </button>
                             </div>
 
-                            <span className={styles.taskTitle}>{task.title}</span>
+                            <span className={styles.taskTitle}>
+                              {task.time && <span className={styles.taskTime}>{task.time}</span>}
+                              {task.title}
+                            </span>
 
                             <div className={styles.taskFooter}>
                               <span className={styles.taskTypeBadge} style={{ color: typeStyle.color }}>
@@ -432,6 +445,14 @@ export default function Tarefas() {
               </select>
             </div>
           )}
+
+          <div className={styles.formGroup}>
+            <label htmlFor="task-time">Horário (opcional)</label>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input id="task-time" type="time" value={time} onChange={e => setTime(e.target.value)} style={{ maxWidth: '160px' }} />
+              {time && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTime('')}>Sem horário</button>}
+            </div>
+          </div>
 
           <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '8px' }} disabled={saving}>
             {saving ? 'Salvando...' : isEditing ? 'Atualizar Tarefa' : 'Adicionar Tarefa'}

@@ -460,3 +460,15 @@ button.checkbox {
   font-weight: 700;
   color: var(--text-strong);
 }
+
+.checkTime {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}

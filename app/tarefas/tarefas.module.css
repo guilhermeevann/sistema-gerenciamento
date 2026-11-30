@@ -389,3 +389,15 @@
   align-items: center;
   justify-content: center;
 }
+
+.taskTime {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}

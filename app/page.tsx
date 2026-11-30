@@ -286,7 +286,10 @@ export default function Home() {
                         onClick={() => toggleTaskCompletion(task)}
                       >
                         <span className={styles.checkbox}>{isCompletedToday && <CheckMark />}</span>
-                        <span className={styles.checkText}>{task.title}</span>
+                        <span className={styles.checkText}>
+                          {task.time && <span className={styles.checkTime}>{task.time}</span>}
+                          {task.title}
+                        </span>
                       </button>
                       <button
                         type="button"

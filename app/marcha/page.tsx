@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { todayLocal } from '@/lib/date';
 import { showToast } from '@/components/Toast';
 import { confirmAction } from '@/components/ConfirmDialog';
-import { Activity, Avulsa, Log, MarcoDia, Phase, addDays, phaseFor, weekDates, weekStartOf } from '@/lib/marcha';
+import { Activity, Avulsa, Log, MarcoDia, Phase, addDays, avulsaOrd, dayItems, phaseFor, weekDates, weekStartOf } from '@/lib/marcha';
 import styles from './marcha.module.css';
 import Hoje from './_components/Hoje';
 import Semana from './_components/Semana';
@@ -112,7 +112,7 @@ export default function Rotina() {
     const data: Record<string, unknown> = { title: form.title.trim(), type: 'extra', day_of_week: form.day, days_of_week: null };
     // Só envia o horário quando há o que gravar, para não travar antes do SQL.
     if (form.time || editing?.time) data.time = form.time || null;
-    if (!editing) data.sort_order = Math.max(0, ...tasks.map(t => t.sort_order ?? 0)) + 1;
+    if (!editing) data.sort_order = Math.max(0, ...activities.map(a => a.sort_order), ...tasks.map(avulsaOrd).filter(o => o < 1000)) + 10;
     const { error } = editing
       ? await supabase.from('tasks').update(data).eq('id', editing.id)
       : await supabase.from('tasks').insert([data]);
@@ -120,6 +120,41 @@ export default function Rotina() {
     showToast(editing ? 'Tarefa atualizada!' : 'Tarefa adicionada!');
     loadTasks();
     return true;
+  };
+
+  // Arrastou um item do dia para outra posição. As posições do dia são redistribuídas nos mesmos
+  // lugares da lista geral e tudo é renumerado de 10 em 10, para não bagunçar os outros dias.
+  const reorder = async (day: string, activeKey: string, overKey: string) => {
+    const dayList = dayItems(day, activities, tasks, marcos).filter(i => i.kind !== 'marco');
+    const from = dayList.findIndex(i => i.key === activeKey);
+    const to = dayList.findIndex(i => i.key === overKey);
+    if (from < 0 || to < 0 || from === to) return;
+    const moved = [...dayList];
+    const [item] = moved.splice(from, 1);
+    moved.splice(to, 0, item);
+
+    const all = [
+      ...activities.filter(a => a.active).map(a => ({ key: 'a' + a.id, kind: 'rotina' as const, id: a.id, ord: a.sort_order })),
+      ...tasks.map(t => ({ key: 't' + t.id, kind: 'avulsa' as const, id: t.id, ord: avulsaOrd(t) })),
+    ].sort((x, y) => x.ord - y.ord || (x.kind === y.kind ? 0 : x.kind === 'rotina' ? -1 : 1));
+    const byKey = new Map(all.map(g => [g.key, g]));
+    const dayKeys = new Set(moved.map(i => i.key));
+    let n = 0;
+    const arranged = all.map(g => (dayKeys.has(g.key) ? byKey.get(moved[n++].key)! : g));
+    const renumbered = arranged.map((g, i) => ({ ...g, next: (i + 1) * 10 }));
+    const changed = renumbered.filter(g => g.next !== g.ord);
+
+    const prevA = activities, prevT = tasks;
+    const nextOf = new Map(renumbered.map(g => [g.key, g.next]));
+    setActivities(prev => prev.map(a => nextOf.has('a' + a.id) ? { ...a, sort_order: nextOf.get('a' + a.id)! } : a));
+    setTasks(prev => prev.map(t => nextOf.has('t' + t.id) ? { ...t, sort_order: nextOf.get('t' + t.id)! } : t));
+
+    const results = await Promise.all(changed.map(g =>
+      supabase.from(g.kind === 'rotina' ? 'march_activities' : 'tasks').update({ sort_order: g.next }).eq('id', g.id)));
+    if (results.some(r => r.error)) {
+      setActivities(prevA); setTasks(prevT);
+      showToast('Não foi possível reordenar. Tente de novo.', 'error');
+    }
   };
 
   const deleteTask = async (t: Avulsa) => {
@@ -185,7 +220,7 @@ export default function Rotina() {
 
       {tab === 'hoje' && (
         <Hoje activities={activities} logs={logs} phases={phases} tasks={tasks} marcos={marcos} date={date} setDate={setDate}
-          saveLog={saveLog} toggleTask={toggleTask} toggleStar={toggleStar} openTask={openTask} deleteTask={deleteTask} />
+          saveLog={saveLog} toggleTask={toggleTask} toggleStar={toggleStar} openTask={openTask} deleteTask={deleteTask} reorder={reorder} />
       )}
       {tab === 'semana' && (
         <Semana activities={activities} tasks={tasks} marcos={marcos} weekStart={weekStart} dates={weekDates(weekStart)}

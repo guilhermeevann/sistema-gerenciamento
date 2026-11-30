@@ -69,14 +69,17 @@ export const avulsaOn = (t: Avulsa, date: string) => {
   return t.day_of_week === wd;
 };
 
-// Ordem: marcos primeiro, depois quem tem horário (do mais cedo ao mais tarde), depois os sem horário.
+// Posição manual: rotina e avulsas dividem o mesmo número. Avulsas antigas (1, 2, 3...) vêm depois da rotina.
+export const avulsaOrd = (t: Avulsa) => ((t.sort_order ?? 0) >= 10 ? (t.sort_order as number) : 1000 + (t.sort_order ?? 0));
+
+// Ordem: marcos primeiro; o resto na ordem que ele arrumou (arrastando). O horário é só uma etiqueta.
 export const dayItems = (date: string, activities: Activity[], tasks: Avulsa[], marcos: MarcoDia[]): DayItem[] => {
   const items: DayItem[] = [
     ...marcos.filter(m => m.date === date).map(m => ({ key: 'm' + m.id, kind: 'marco' as const, time: null, marco: m })),
     ...activities.filter(a => scheduledOn(a, date)).map(a => ({ key: 'a' + a.id, kind: 'rotina' as const, time: a.time, a })),
     ...tasks.filter(t => avulsaOn(t, date)).map(t => ({ key: 't' + t.id, kind: 'avulsa' as const, time: t.time, t })),
   ];
-  const rank = (i: DayItem) => (i.kind === 'marco' ? 0 : i.time ? 1 : 2);
-  const order = (i: DayItem) => (i.kind === 'rotina' ? i.a.sort_order : (i.kind === 'avulsa' ? 1000 + (i.t.sort_order ?? 0) : 0));
-  return items.sort((x, y) => rank(x) - rank(y) || (rank(x) === 1 ? (x.time! < y.time! ? -1 : x.time! > y.time! ? 1 : 0) : 0) || order(x) - order(y));
+  const rank = (i: DayItem) => (i.kind === 'marco' ? 0 : 1);
+  const order = (i: DayItem) => (i.kind === 'rotina' ? i.a.sort_order : i.kind === 'avulsa' ? avulsaOrd(i.t) : 0);
+  return items.sort((x, y) => rank(x) - rank(y) || order(x) - order(y) || (x.kind === y.kind ? 0 : x.kind === 'rotina' ? -1 : 1));
 };

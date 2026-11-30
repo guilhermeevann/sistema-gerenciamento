@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from 'react';
+import { CSSProperties, ReactNode, useState } from 'react';
 import Link from 'next/link';
+import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { Activity, Avulsa, DayItem, Log, MarcoDia, Phase, addDays, areaOf, dateLabel, dayItems, dayNames, limitText, limitsFor, phaseFor, weekDates, weekStartOf, weekdayOf } from '@/lib/marcha';
 import { todayLocal } from '@/lib/date';
 import styles from '../marcha.module.css';
@@ -19,12 +22,25 @@ interface Props {
   toggleStar: (t: Avulsa) => Promise<void>;
   openTask: (t: Avulsa | null, day?: number | null) => void;
   deleteTask: (t: Avulsa) => Promise<void>;
+  reorder: (day: string, activeKey: string, overKey: string) => Promise<void>;
+}
+
+interface DragBits { setNodeRef: (el: HTMLElement | null) => void; style: CSSProperties; handle: ReactNode; dragging: boolean }
+
+// Cada item da lista pode ser segurado pela alça e solto entre outros dois.
+function Sortable({ id, label, children }: { id: string; label: string; children: (d: DragBits) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style: CSSProperties = { transform: CSS.Transform.toString(transform), transition, position: 'relative', zIndex: isDragging ? 2 : undefined };
+  const handle = (
+    <button type="button" className={styles.dragHandle} aria-label={`Mover ${label}. Segure e arraste, ou use espaço e as setas`} {...attributes} {...listeners}>⋮⋮</button>
+  );
+  return <>{children({ setNodeRef, style, handle, dragging: isDragging })}</>;
 }
 
 const numOrNull = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
 
-function Row({ a, log, phase, weekTotal, date, saveLog }: {
-  a: Activity; log?: Log; phase: Phase | null; weekTotal: number; date: string; saveLog: Props['saveLog'];
+function Row({ a, log, phase, weekTotal, date, saveLog, drag }: {
+  a: Activity; log?: Log; phase: Phase | null; weekTotal: number; date: string; saveLog: Props['saveLog']; drag: DragBits;
 }) {
   const [open, setOpen] = useState(false);
   const { floor, ceil } = limitsFor(a, phase);
@@ -43,8 +59,9 @@ function Row({ a, log, phase, weekTotal, date, saveLog }: {
   };
 
   return (
-    <li className={`${styles.row} ${met ? styles.rowDone : ''}`} style={{ borderLeft: `3px solid ${areaOf(a.area).color}` }}>
+    <li ref={drag.setNodeRef} className={`${styles.row} ${met ? styles.rowDone : ''} ${drag.dragging ? styles.dragging : ''}`} style={{ ...drag.style, borderLeft: `3px solid ${areaOf(a.area).color}` }}>
       <div className={styles.rowMain}>
+        {drag.handle}
         <button type="button" role="checkbox" aria-checked={met} aria-label={`Piso cumprido: ${a.title}`}
           className={`${styles.check} ${met ? styles.checkOn : ''}`} onClick={() => saveLog(a.id, date, { floor_met: !met })}>
           {met && '✓'}
@@ -88,7 +105,13 @@ function Row({ a, log, phase, weekTotal, date, saveLog }: {
   );
 }
 
-export default function Hoje({ activities, logs, phases, tasks, marcos, date, setDate, saveLog, toggleTask, toggleStar, openTask, deleteTask }: Props) {
+export default function Hoje({ activities, logs, phases, tasks, marcos, date, setDate, saveLog, toggleTask, toggleStar, openTask, deleteTask, reorder }: Props) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const onDragEnd = (e: DragEndEvent) => { if (e.over && e.active.id !== e.over.id) reorder(date, String(e.active.id), String(e.over.id)); };
   const phase = phaseFor(phases, date);
   const today = todayLocal();
   const items: DayItem[] = dayItems(date, activities, tasks, marcos);
@@ -117,43 +140,56 @@ export default function Hoje({ activities, logs, phases, tasks, marcos, date, se
         <p className={styles.empty}>Nada programado para este dia.</p>
       ) : (
         <>
-          <p className={styles.counter}>{done} de {checkable.length} feitas · dia ruim com piso cumprido conta</p>
+          <p className={styles.counter}>{done} de {checkable.length} feitas · segure o ⋮⋮ e arraste para mudar a prioridade</p>
           <ul className={`${styles.list} ${styles.dayList} glass-panel`}>
-            {items.map(item => {
-              if (item.kind === 'marco') {
-                return (
-                  <li key={item.key} className={styles.marcoRow}>
-                    <Link href="/marcos" className={styles.marcoLink}>
-                      <span className={styles.marcoTag}>◆ Marco</span>
-                      <span className={styles.rowTitle}>{item.marco.title}</span>
-                    </Link>
-                  </li>
-                );
-              }
-              if (item.kind === 'rotina') {
-                return <Row key={item.key} a={item.a} log={logOf(item.a.id)} phase={phase} weekTotal={weekOf(item.a.id)} date={date} saveLog={saveLog} />;
-              }
-              const t = item.t;
-              const met = t.is_completed && t.date === date;
-              const starred = t.priority === 1;
-              return (
-                <li key={item.key} className={`${styles.row} ${met ? styles.rowDone : ''} ${starred ? styles.rowStar : ''}`} style={{ borderLeft: '3px solid var(--c-violet)' }}>
-                  <div className={styles.rowMain}>
-                    <button type="button" role="checkbox" aria-checked={met} aria-label={`Feita: ${t.title}`}
-                      className={`${styles.check} ${met ? styles.checkOn : ''}`} onClick={() => toggleTask(t, date)}>{met && '✓'}</button>
-                    <div className={styles.rowText}>
-                      <span className={styles.rowTitle}>{t.time && <span className={styles.time}>{t.time}</span>}{t.title}</span>
-                      <span className={styles.rowMeta}>Avulsa</span>
-                    </div>
-                    <button type="button" className={`${styles.iconBtn} ${starred ? styles.starOn : ''}`} aria-pressed={starred}
-                      aria-label={starred ? `Tirar destaque de ${t.title}` : `Destacar ${t.title} como prioridade`}
-                      onClick={() => toggleStar(t)}>{starred ? '★' : '☆'}</button>
-                    <button type="button" className={styles.moreBtn} onClick={() => openTask(t)}>Editar</button>
-                    <button type="button" className={styles.moreBtn} onClick={() => deleteTask(t)}>Apagar</button>
-                  </div>
-                </li>
-              );
-            })}
+            {items.filter(i => i.kind === 'marco').map(item => item.kind === 'marco' && (
+              <li key={item.key} className={styles.marcoRow}>
+                <Link href="/marcos" className={styles.marcoLink}>
+                  <span className={styles.marcoTag}>◆ Marco</span>
+                  <span className={styles.rowTitle}>{item.marco.title}</span>
+                </Link>
+              </li>
+            ))}
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+              <SortableContext items={checkable.map(i => i.key)} strategy={verticalListSortingStrategy}>
+                {checkable.map(item => {
+                  if (item.kind === 'rotina') {
+                    return (
+                      <Sortable key={item.key} id={item.key} label={item.a.title}>
+                        {drag => <Row a={item.a} log={logOf(item.a.id)} phase={phase} weekTotal={weekOf(item.a.id)} date={date} saveLog={saveLog} drag={drag} />}
+                      </Sortable>
+                    );
+                  }
+                  if (item.kind !== 'avulsa') return null;
+                  const t = item.t;
+                  const met = t.is_completed && t.date === date;
+                  const starred = t.priority === 1;
+                  return (
+                    <Sortable key={item.key} id={item.key} label={t.title}>
+                      {drag => (
+                        <li ref={drag.setNodeRef} className={`${styles.row} ${met ? styles.rowDone : ''} ${starred ? styles.rowStar : ''} ${drag.dragging ? styles.dragging : ''}`}
+                          style={{ ...drag.style, borderLeft: '3px solid var(--c-violet)' }}>
+                          <div className={styles.rowMain}>
+                            {drag.handle}
+                            <button type="button" role="checkbox" aria-checked={met} aria-label={`Feita: ${t.title}`}
+                              className={`${styles.check} ${met ? styles.checkOn : ''}`} onClick={() => toggleTask(t, date)}>{met && '✓'}</button>
+                            <div className={styles.rowText}>
+                              <span className={styles.rowTitle}>{t.time && <span className={styles.time}>{t.time}</span>}{t.title}</span>
+                              <span className={styles.rowMeta}>Avulsa</span>
+                            </div>
+                            <button type="button" className={`${styles.iconBtn} ${starred ? styles.starOn : ''}`} aria-pressed={starred}
+                              aria-label={starred ? `Tirar destaque de ${t.title}` : `Destacar ${t.title} como prioridade`}
+                              onClick={() => toggleStar(t)}>{starred ? '★' : '☆'}</button>
+                            <button type="button" className={styles.moreBtn} onClick={() => openTask(t)}>Editar</button>
+                            <button type="button" className={styles.moreBtn} onClick={() => deleteTask(t)}>Apagar</button>
+                          </div>
+                        </li>
+                      )}
+                    </Sortable>
+                  );
+                })}
+              </SortableContext>
+            </DndContext>
           </ul>
         </>
       )}

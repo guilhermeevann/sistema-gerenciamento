@@ -97,3 +97,8 @@
 
 @media (max-width: 1100px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
+
+.dragHandle { width: 24px; height: 32px; flex-shrink: 0; border-radius: 6px; color: var(--text-muted); cursor: grab; touch-action: none; letter-spacing: -2px; font-size: 1rem; line-height: 1; }
+.dragHandle:hover { color: var(--text-primary); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.dragHandle:active { cursor: grabbing; }
+.dragging { background: var(--bg-surface); box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 18%, transparent); border-radius: 10px; opacity: 0.95; }
